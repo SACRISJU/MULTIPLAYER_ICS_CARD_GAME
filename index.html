@@ -474,11 +474,32 @@
     };
 
     let localTimerInterval;
+    let renderedShuffleSeed = null;
+    let boardListenersAttached = false;
 
     // Pseudo-random function so the initial pile looks the exact same for everyone
     function pseudoRandom(seed) {
         const x = Math.sin(seed + 1) * 10000;
         return x - Math.floor(x);
+    }
+
+    function createSeededRng(seed) {
+        let state = Math.floor(seed) % 2147483647;
+        if (state <= 0) state += 2147483646;
+        return () => {
+            state = (state * 16807) % 2147483647;
+            return (state - 1) / 2147483646;
+        };
+    }
+
+    function getShuffledTaskIndices(seed) {
+        const indices = taskData.map((_, i) => i);
+        const random = createSeededRng(seed);
+        for (let i = indices.length - 1; i > 0; i--) {
+            const j = Math.floor(random() * (i + 1));
+            [indices[i], indices[j]] = [indices[j], indices[i]];
+        }
+        return indices;
     }
 
     // Audio Context
@@ -529,36 +550,41 @@
     };
 
     // -- Local Board Setup --
-    function setupBoardOnce() {
+    function setupBoardOnce(shuffleSeed = 1) {
         const stockArea = document.getElementById('stock');
         stockArea.innerHTML = '';
-        
-        taskData.forEach((task, index) => {
+
+        const shuffledIndices = getShuffledTaskIndices(shuffleSeed);
+        shuffledIndices.forEach((taskIndex, visualIndex) => {
+            const task = taskData[taskIndex];
             const card = document.createElement('div');
             card.className = 'post-it';
             card.draggable = true;
             card.innerText = task.text;
             card.dataset.category = task.cat;
-            card.id = 'card-' + index;
+            card.id = 'card-' + taskIndex;
 
             // Generate deterministic messy pile coordinates
-            const rotate = pseudoRandom(index) * 30 - 15;
-            const transX = pseudoRandom(index + 100) * 80 - 40;
-            const transY = pseudoRandom(index + 200) * 80 - 40;
+            const rotate = pseudoRandom(shuffleSeed + visualIndex) * 30 - 15;
+            const transX = pseudoRandom(shuffleSeed + visualIndex + 100) * 80 - 40;
+            const transY = pseudoRandom(shuffleSeed + visualIndex + 200) * 80 - 40;
             
             card.style.transform = `rotate(${rotate}deg) translate(${transX}px, ${transY}px)`;
-            card.style.zIndex = index;
+            card.style.zIndex = visualIndex;
 
             card.addEventListener('dragstart', handleDragStart);
             card.addEventListener('dragend', handleDragEnd);
             stockArea.appendChild(card);
         });
 
-        document.querySelectorAll('.drop-zone').forEach(zone => {
-            zone.addEventListener('dragover', handleDragOver);
-            zone.addEventListener('dragleave', handleDragLeave);
-            zone.addEventListener('drop', handleDrop);
-        });
+        if (!boardListenersAttached) {
+            document.querySelectorAll('.drop-zone').forEach(zone => {
+                zone.addEventListener('dragover', handleDragOver);
+                zone.addEventListener('dragleave', handleDragLeave);
+                zone.addEventListener('drop', handleDrop);
+            });
+            boardListenersAttached = true;
+        }
     }
 
     // -- Multiplayer Sync Logic --
@@ -569,10 +595,13 @@
         const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
         onSnapshot(stateRef, (snapshot) => {
             if (!snapshot.exists()) {
-                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null });
+                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() });
                 return;
             }
             const data = snapshot.data();
+            if (!data.shuffleSeed) {
+                setDoc(stateRef, { shuffleSeed: Date.now() }, { merge: true });
+            }
             syncBoardToState(data);
         }, console.error);
 
@@ -611,6 +640,12 @@
     }
 
     function syncBoardToState(data) {
+        const shuffleSeed = data.shuffleSeed || 1;
+        if (renderedShuffleSeed !== shuffleSeed) {
+            setupBoardOnce(shuffleSeed);
+            renderedShuffleSeed = shuffleSeed;
+        }
+
         const placedCards = data.placedCards || {};
         const placedKeys = Object.keys(placedCards);
         
@@ -762,7 +797,7 @@
     window.resetSharedBoard = () => {
         if(!currentUser) return;
         const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
-        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null });
+        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() });
         document.getElementById('winModal').style.display = 'none';
     };
 

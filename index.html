@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERT ICS Sorting Game - Multiplayer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --color-ic: #006400; /* Green */
+            --color-security: #d32f2f; /* Red */
+            --color-information: #d32f2f; /* Red */
+            --color-wellbeing: #b39ddb; /* Lilac/Purple */
+            --border-wellbeing: #1a237e; /* Dark Blue border for wellbeing */
+            --color-liaison: #d32f2f; /* Red */
+            --color-operations: #ff7043; /* Orange */
+            --color-planning: #283593; /* Dark Blue */
+            --color-logistics: #fbc02d; /* Yellow */
+            --color-finance: #90a4ae; /* Grey-Blue */
+            --color-all: #9c27b0; /* Purple for All Roles */
+            --postit-yellow: #fff9c4;
+            --bg-color: #f0f0f0;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+            user-select: none;
+            cursor: default;
+        }
+
+        /* Top Status Bar */
+        .stats-bar {
+            background: #fff;
+            border-bottom: 2px solid #ddd;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+        }
+
+        #timer {
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 2rem;
+            font-weight: bold;
+            background: #222;
+            color: #0f0;
+            padding: 5px 20px;
+            border-radius: 6px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.8);
+            letter-spacing: 2px;
+        }
+
+        /* Main Game Grid */
+        .game-board {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr 1fr;
+            grid-template-rows: repeat(3, minmax(0, 1fr));
+            gap: 15px;
+            padding: 20px;
+            max-width: 1400px;
+            margin: 0 auto;
+            position: relative;
+            height: calc(100vh - 65px);
+        }
+
+        /* Section Container */
+        .section-box {
+            background: white;
+            border: 3px solid #333;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            z-index: 1;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            min-height: 0;
+        }
+
+        .section-header {
+            color: white;
+            text-align: center;
+            padding: 6px;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            letter-spacing: 1px;
+        }
+
+        .drop-zone {
+            flex-grow: 1;
+            padding: 10px;
+            min-height: 0;
+            display: flex;
+            flex-wrap: wrap;
+            align-content: flex-start;
+            gap: 5px;
+            background: rgba(255,255,255,0.9);
+            transition: background-color 0.2s;
+            overflow-y: auto;
+        }
+
+        .drop-zone.drag-over { background: #e0f7fa; }
+
+        /* Specific Grid Placements & Colors */
+        .stock-area { 
+            grid-column: 1; 
+            grid-row: 1; 
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            background: rgba(0,0,0,0.03);
+            border: 2px dashed #bdbdbd;
+            border-radius: 12px;
+        }
+
+        .ic { grid-column: 2 / span 2; grid-row: 1; border-color: var(--color-ic); }
+        .ic .section-header { background: var(--color-ic); }
+
+        .all-roles { grid-column: 4; grid-row: 1; border-color: var(--color-all); }
+        .all-roles .section-header { background: var(--color-all); color: white; }
+
+        .wellbeing { grid-column: 1; grid-row: 2; border-color: var(--border-wellbeing); }
+        .wellbeing .section-header { background: var(--color-wellbeing); color: white;}
+
+        .security { grid-column: 2; grid-row: 2; border-color: var(--color-security); }
+        .security .section-header { background: var(--color-security); }
+
+        .information { grid-column: 3; grid-row: 2; border-color: var(--color-information); }
+        .information .section-header { background: var(--color-information); }
+
+        .liaison { grid-column: 4; grid-row: 2; border-color: var(--color-liaison); }
+        .liaison .section-header { background: var(--color-liaison); }
+
+        .operations { grid-column: 1; grid-row: 3; border-color: var(--color-operations); }
+        .operations .section-header { background: var(--color-operations); }
+
+        .planning { grid-column: 2; grid-row: 3; border-color: var(--color-planning); }
+        .planning .section-header { background: var(--color-planning); }
+
+        .logistics { grid-column: 3; grid-row: 3; border-color: var(--color-logistics); }
+        .logistics .section-header { background: var(--color-logistics); color: #333; }
+
+        .finance { grid-column: 4; grid-row: 3; border-color: var(--color-finance); }
+        .finance .section-header { background: var(--color-finance); }
+
+        /* Post-it Cards */
+        .post-it {
+            width: 175px;
+            height: 130px;
+            background: var(--postit-yellow);
+            box-shadow: 2px 4px 8px rgba(0,0,0,0.15);
+            padding: 12px;
+            font-size: 0.85rem;
+            line-height: 1.25;
+            cursor: grab;
+            position: absolute;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            border: 1px solid rgba(0,0,0,0.1);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        .post-it:active { cursor: grabbing; box-shadow: 4px 8px 16px rgba(0,0,0,0.2); z-index: 100 !important; }
+
+        .post-it.placed {
+            position: static !important;
+            transform: none !important;
+            width: 100%;
+            height: auto;
+            min-height: 30px;
+            padding: 4px 6px;
+            font-size: 0.7rem;
+            color: white;
+            border: none;
+            cursor: default;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+            margin-bottom: 2px;
+            text-shadow: 0 1px 1px rgba(0,0,0,0.3);
+            line-height: 1.1;
+        }
+        
+        .drop-zone[data-category="logistics"] .post-it.placed {
+            color: #333;
+            text-shadow: none;
+        }
+
+        .wrong-shake {
+            animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both;
+            background: #ffcdd2 !important;
+            border: 2px solid red;
+        }
+
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-2px, 0, 0); }
+            20%, 80% { transform: translate3d(4px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-8px, 0, 0); }
+            40%, 60% { transform: translate3d(8px, 0, 0); }
+        }
+
+        /* Modals */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+            backdrop-filter: blur(4px);
+        }
+        
+        .modal-content {
+            background: white;
+            padding: 50px;
+            border-radius: 16px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            max-width: 500px;
+        }
+
+        /* Multiplayer Cursors */
+        #cursors-layer {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 9999;
+            overflow: hidden;
+        }
+
+        .multiplayer-cursor {
+            position: absolute;
+            transition: transform 0.1s linear;
+            display: flex;
+            flex-direction: column;
+            pointer-events: none;
+        }
+
+        .multiplayer-cursor svg {
+            width: 20px;
+            height: 20px;
+            filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.3));
+        }
+
+        .multiplayer-name {
+            background: inherit;
+            color: white;
+            font-size: 10px;
+            font-weight: bold;
+            padding: 2px 6px;
+            border-radius: 4px;
+            margin-top: -2px;
+            margin-left: 10px;
+            white-space: nowrap;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+
+    </style>
+</head>
+<body>
+
+<div id="nameModal" class="modal" style="display: flex;">
+    <div class="modal-content text-left w-96">
+        <h2 class="text-3xl font-bold mb-2 text-gray-800">Join the Team</h2>
+        <p class="text-sm text-gray-600 mb-6">Enter a short name so your teammates can see your cursor on the board.</p>
+        <input type="text" id="playerName" placeholder="e.g. Sarah" class="w-full border-2 border-gray-300 p-3 rounded-lg mb-4 text-lg outline-none focus:border-blue-500" maxlength="12" onkeydown="if(event.key==='Enter') window.joinGame()">
+        <button onclick="window.joinGame()" class="w-full bg-blue-600 text-white font-bold text-lg p-3 rounded-lg hover:bg-blue-700 transition">Join Live Game</button>
+    </div>
+</div>
+
+<div class="stats-bar">
+    <div class="flex items-center gap-4">
+        <h1 class="text-2xl font-bold uppercase tracking-tight text-gray-800">ERT ICS Sort <span class="text-sm font-normal text-blue-600 bg-blue-100 px-2 py-1 rounded ml-2">Live Session</span></h1>
+        <div class="text-sm font-semibold bg-blue-100 text-blue-800 px-4 py-2 rounded-full border border-blue-200">
+            Cards Left: <span id="cards-remaining" class="font-bold text-lg">0</span>
+        </div>
+    </div>
+    <div id="timer">00:00.0</div>
+    <button onclick="window.resetSharedBoard()" class="bg-gray-800 text-white px-5 py-2 rounded-lg hover:bg-gray-700 transition shadow">Reset Board for Everyone</button>
+</div>
+
+<div class="game-board" id="board">
+    
+    <div class="stock-area" id="stock"></div>
+
+    <div class="section-box ic">
+        <div class="section-header">👷 Incident Commander</div>
+        <div class="drop-zone" data-category="ic"></div>
+    </div>
+    <div class="section-box all-roles">
+        <div class="section-header">👥 All Roles</div>
+        <div class="drop-zone" data-category="all"></div>
+    </div>
+    <div class="section-box wellbeing">
+        <div class="section-header">🪷 Wellbeing</div>
+        <div class="drop-zone" data-category="wellbeing"></div>
+    </div>
+    <div class="section-box security">
+        <div class="section-header">🔒 Security</div>
+        <div class="drop-zone" data-category="security"></div>
+    </div>
+    <div class="section-box information">
+        <div class="section-header">🔎 Information</div>
+        <div class="drop-zone" data-category="information"></div>
+    </div>
+    <div class="section-box liaison">
+        <div class="section-header">🤝 Liaison</div>
+        <div class="drop-zone" data-category="liaison"></div>
+    </div>
+    <div class="section-box operations">
+        <div class="section-header">🍁 Operations</div>
+        <div class="drop-zone" data-category="operations"></div>
+    </div>
+    <div class="section-box planning">
+        <div class="section-header">📋 Planning</div>
+        <div class="drop-zone" data-category="planning"></div>
+    </div>
+    <div class="section-box logistics">
+        <div class="section-header">📦 Logistics</div>
+        <div class="drop-zone" data-category="logistics"></div>
+    </div>
+    <div class="section-box finance">
+        <div class="section-header">🧮 Finance</div>
+        <div class="drop-zone" data-category="finance"></div>
+    </div>
+</div>
+
+<div id="winModal" class="modal">
+    <div class="modal-content relative">
+        <button onclick="window.closeWinModal()" class="absolute top-4 right-4 text-gray-400 hover:text-gray-800 transition">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+        <h2 class="text-4xl font-bold mb-4 text-green-600">Mission Complete!</h2>
+        <p class="text-xl mb-2 text-gray-600">All ICS tasks correctly assigned.</p>
+        <p class="text-2xl mb-8">Final Time: <span id="finalTime" class="font-bold text-black"></span></p>
+        <div class="flex gap-4">
+            <button onclick="window.closeWinModal()" class="bg-gray-200 text-gray-800 px-6 py-3 rounded-lg font-bold hover:bg-gray-300 transition w-1/2 text-lg shadow">View Board</button>
+            <button onclick="window.resetSharedBoard(); window.closeWinModal();" class="bg-green-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-green-700 transition w-1/2 text-lg shadow-lg">Play Again</button>
+        </div>
+    </div>
+</div>
+
+<div id="cursors-layer"></div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot, collection, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // Standard Firebase Setup
+    const firebaseConfig = {
+      apiKey: "AIzaSyAaD7XEmbOGPe_I9DPuVUIEh4fAE5iDxtE",
+      authDomain: "cardgame-e0473.firebaseapp.com",
+      projectId: "cardgame-e0473",
+      storageBucket: "cardgame-e0473.firebasestorage.app",
+      messagingSenderId: "1006078106562",
+      appId: "1:1006078106562:web:9d04b63df7c7503386545b",
+      measurementId: "G-C0FJW0JVH1"
+    };
+    const appId = "sala-principal";
+    
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // Globals
+    let currentUser = null;
+    let myName = "";
+    let myColor = "";
+    const cursorColors = ['#f44336', '#e91e63', '#9c27b0', '#673ab7', '#3f51b5', '#2196f3', '#00bcd4', '#009688', '#4caf50', '#ff9800', '#ff5722'];
+
+    // Dataset
+    const taskData = [
+        { cat: 'all', text: 'Conducts shift-change briefing with their replacement' },
+        { cat: 'all', text: 'Provides support to other sections when available' },
+        { cat: 'all', text: 'Helps achieve section objectives for each operational period' },
+        { cat: 'all', text: 'Maintains an activity log' },
+        { cat: 'all', text: 'Monitors information displays in the Command Post (CP)' },
+        { cat: 'all', text: 'Saves information in appropriate folders' },
+        { cat: 'all', text: 'Proactively contributes ideas to incident response' },
+        { cat: 'all', text: 'Provides all information to section lead for SitRep' },
+        { cat: 'all', text: 'Takes regular breaks and consumes healthy foods' },
+        { cat: 'ic', text: 'Consults and briefs senior management at HQ and other Heads of Mission' },
+        { cat: 'ic', text: 'Activates the Alternate Command Post (ACP) and Alternate Service Delivery Point (ASDP) when and if needed' },
+        { cat: 'ic', text: 'Updates mission with incident developments' },
+        { cat: 'ic', text: 'Convenes and leads ERT meetings, sets operational period' },
+        { cat: 'ic', text: 'Accounts for overall ERT – includes priorities, objectives and staffing' },
+        { cat: 'ic', text: 'Activates the ERT and establishes an Incident Command Post (CP) if necessary' },
+        { cat: 'ic', text: 'Approves SitRep and leads Interdepartmental Task Force (ITF) meeting for mission' },
+        { cat: 'ic', text: 'Demobilizes the ERT when appropriate' },
+        { cat: 'security', text: 'Ensures safety of all staff and Canada Based Staff (CBS) dependants' },
+        { cat: 'security', text: 'Ensures mission’s physical security' },
+        { cat: 'security', text: 'Communicates with local law enforcement regarding mission security' },
+        { cat: 'security', text: 'Develops movement protocols if necessary' },
+        { cat: 'security', text: 'Ensures vehicular and pedestrian traffic control' },
+        { cat: 'security', text: 'Ensures safety of assets and information' },
+        { cat: 'security', text: 'Ongoing assessment of emerging threats' },
+        { cat: 'security', text: 'Implements measures to promote general safety on or off the mission site' },
+        { cat: 'information', text: 'Researches all information sources for credible information relating to the incident' },
+        { cat: 'information', text: 'Maintains a list of all potential information sources' },
+        { cat: 'information', text: 'Coordinates communications with Canadians – social media, ROCA' },
+        { cat: 'information', text: 'Updates Travel Advisory (TAA) if necessary' },
+        { cat: 'information', text: 'Manages internal communications with mission staff' },
+        { cat: 'information', text: 'Manages communications with CBS dependants' },
+        { cat: 'information', text: 'Verifies information and reports to ERT on findings' },
+        { cat: 'information', text: 'Handles all media requests and ensures HQ is brought in the loop' },
+        { cat: 'wellbeing', text: 'Shares positive feedback, recognises achievements to support morale' },
+        { cat: 'wellbeing', text: 'Flags any immediate personnel wellbeing issues to IC' },
+        { cat: 'wellbeing', text: 'Works with Information Officer on messaging to staff' },
+        { cat: 'wellbeing', text: 'Organises meal deliveries and ensures people drink water' },
+        { cat: 'wellbeing', text: 'Ensures people are getting sufficient time off and sleeping' },
+        { cat: 'wellbeing', text: 'Shares contact information of GAC’s Counselling Services (ZIBC)' },
+        { cat: 'liaison', text: 'Acts as a point of contact for other agencies and local administration' },
+        { cat: 'liaison', text: 'Identifies external communication overlap for collaboration' },
+        { cat: 'liaison', text: 'Requests assistance when local language or culture is a barrier' },
+        { cat: 'liaison', text: 'Requests assistance from local authorities as required' },
+        { cat: 'liaison', text: 'Seeks opportunities for collaboration with local authorities' },
+        { cat: 'liaison', text: 'Consults and gathers information from like-minded missions' },
+        { cat: 'liaison', text: 'Consults and gathers information from local authorities' },
+        { cat: 'liaison', text: 'Maintains a contact list of external organizations by theme' },
+        { cat: 'operations', text: 'Verifies the well-being of Canadians in accredited territory (hotels, hospitals)' },
+        { cat: 'operations', text: 'Coordinates with HQ for after-hours communications with Canadians' },
+        { cat: 'operations', text: 'Provides input into ROCA messaging and travel report language' },
+        { cat: 'operations', text: 'Assesses mission capacity to deliver on passport program' },
+        { cat: 'operations', text: 'Recommends if an ASDP is required and staffs it accordingly' },
+        { cat: 'operations', text: 'Activates Warden Network if available/necessary' },
+        { cat: 'operations', text: 'Determines need for assembly points or mobile units' },
+        { cat: 'operations', text: 'Coordinates Consular, Immigration and Humanitarian response' },
+        { cat: 'planning', text: 'Ensures incident is well documented, including SitRep' },
+        { cat: 'planning', text: 'Gathers, analyzes and evaluates info with a forward-looking perspective' },
+        { cat: 'planning', text: 'Maintains incident/status displays in the Command Post' },
+        { cat: 'planning', text: 'Predict future events/needs/emerging issues with the IC' },
+        { cat: 'planning', text: 'Identifies potential need for extra human resources' },
+        { cat: 'planning', text: 'Identifies potential need for Subject Experts depending on incident' },
+        { cat: 'planning', text: 'Gathers lessons learned' },
+        { cat: 'planning', text: 'Coordinates the demobilization of the ERT' },
+        { cat: 'logistics', text: 'Sets up the Command Post (CP), the ACP and/or the ASDP' },
+        { cat: 'logistics', text: 'Ensures each section has tools required to respond' },
+        { cat: 'logistics', text: 'Coordinates all transportation resources' },
+        { cat: 'logistics', text: 'Coordinates all communications equipment' },
+        { cat: 'logistics', text: 'Responsible for all equipment maintenance, including IT' },
+        { cat: 'logistics', text: 'Ensures stocks of emergency supplies are kept up to date' },
+        { cat: 'logistics', text: 'Acquires resources from outside vendors/suppliers' },
+        { cat: 'logistics', text: 'Oversees or coordinates HR requirements and staff roster' },
+        { cat: 'finance', text: 'Manages all financial aspects of the incident' },
+        { cat: 'finance', text: 'Oversees financial matters pertaining to vendor contracts, leases' },
+        { cat: 'finance', text: 'Monitors and ensures accurate recording of daily personnel time, expenses' },
+        { cat: 'finance', text: 'Develops and advises on purchasing contracts' },
+        { cat: 'finance', text: 'Manages the Emergency Cash Parcel' },
+        { cat: 'finance', text: 'Prepares vendor payments' },
+        { cat: 'finance', text: 'Works closely with Logistics section to ensure smooth procurement' }
+    ];
+
+    const categoryColors = {
+        'all': 'var(--color-all)', 'ic': 'var(--color-ic)', 'security': 'var(--color-security)',
+        'information': 'var(--color-information)', 'wellbeing': 'var(--color-wellbeing)',
+        'liaison': 'var(--color-liaison)', 'operations': 'var(--color-operations)',
+        'planning': 'var(--color-planning)', 'logistics': 'var(--color-logistics)', 'finance': 'var(--color-finance)'
+    };
+
+    let localTimerInterval;
+
+    // Pseudo-random function so the initial pile looks the exact same for everyone
+    function pseudoRandom(seed) {
+        const x = Math.sin(seed + 1) * 10000;
+        return x - Math.floor(x);
+    }
+
+    // Audio Context
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playWrongSound() {
+        if(audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.3);
+        gainNode.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+    }
+
+    // -- Authentication Flow --
+    async function initAuth() {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+            await signInAnonymously(auth);
+        }
+    }
+
+    onAuthStateChanged(auth, (user) => {
+        if (user) {
+            currentUser = user;
+            setupBoardOnce(); // Draw the board locally
+        }
+    });
+
+    initAuth();
+
+    // -- Name Entry --
+    window.joinGame = () => {
+        const input = document.getElementById('playerName').value.trim();
+        if(!input) return;
+        myName = input;
+        myColor = cursorColors[Math.floor(Math.random() * cursorColors.length)];
+        document.getElementById('nameModal').style.display = 'none';
+        
+        // Start listening to the multiplayer database only after joining
+        startMultiplayerSync();
+    };
+
+    // -- Local Board Setup --
+    function setupBoardOnce() {
+        const stockArea = document.getElementById('stock');
+        stockArea.innerHTML = '';
+        
+        taskData.forEach((task, index) => {
+            const card = document.createElement('div');
+            card.className = 'post-it';
+            card.draggable = true;
+            card.innerText = task.text;
+            card.dataset.category = task.cat;
+            card.id = 'card-' + index;
+
+            // Generate deterministic messy pile coordinates
+            const rotate = pseudoRandom(index) * 30 - 15;
+            const transX = pseudoRandom(index + 100) * 80 - 40;
+            const transY = pseudoRandom(index + 200) * 80 - 40;
+            
+            card.style.transform = `rotate(${rotate}deg) translate(${transX}px, ${transY}px)`;
+            card.style.zIndex = index;
+
+            card.addEventListener('dragstart', handleDragStart);
+            card.addEventListener('dragend', handleDragEnd);
+            stockArea.appendChild(card);
+        });
+
+        document.querySelectorAll('.drop-zone').forEach(zone => {
+            zone.addEventListener('dragover', handleDragOver);
+            zone.addEventListener('dragleave', handleDragLeave);
+            zone.addEventListener('drop', handleDrop);
+        });
+    }
+
+    // -- Multiplayer Sync Logic --
+    function startMultiplayerSync() {
+        if(!currentUser) return;
+
+        // 1. Sync Game State (Cards & Timer)
+        const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
+        onSnapshot(stateRef, (snapshot) => {
+            if (!snapshot.exists()) {
+                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null });
+                return;
+            }
+            const data = snapshot.data();
+            syncBoardToState(data);
+        }, console.error);
+
+        // 2. Sync Cursors
+        const cursorsRef = collection(db, 'artifacts', appId, 'public', 'data', 'cursors');
+        onSnapshot(cursorsRef, (snapshot) => {
+            snapshot.forEach(docSnap => {
+                if (docSnap.id === currentUser.uid) return; // Skip own cursor
+                updateOtherCursor(docSnap.id, docSnap.data());
+            });
+        }, console.error);
+
+        // 3. Track Own Cursor Move
+        let lastCursorUpdate = 0;
+        const trackCursor = (clientX, clientY) => {
+            if(!myName || !currentUser) return;
+            const now = Date.now();
+            if (now - lastCursorUpdate > 50) { // Max 20fps updates
+                lastCursorUpdate = now;
+                setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cursors', currentUser.uid), {
+                    x: clientX, y: clientY, name: myName, color: myColor, ts: now
+                });
+            }
+        };
+
+        window.addEventListener('mousemove', e => trackCursor(e.clientX, e.clientY));
+        window.addEventListener('dragover', e => trackCursor(e.clientX, e.clientY));
+        
+        // Cleanup old cursors interval
+        setInterval(() => {
+            const now = Date.now();
+            document.querySelectorAll('.multiplayer-cursor').forEach(el => {
+                if(now - parseInt(el.dataset.ts) > 5000) el.remove();
+            });
+        }, 2000);
+    }
+
+    function syncBoardToState(data) {
+        const placedCards = data.placedCards || {};
+        const placedKeys = Object.keys(placedCards);
+        
+        // Update Counter
+        const remaining = taskData.length - placedKeys.length;
+        document.getElementById('cards-remaining').innerText = remaining;
+
+        // Move cards visually to match DB
+        taskData.forEach((_, index) => {
+            const cardId = 'card-' + index;
+            const card = document.getElementById(cardId);
+            if(!card) return;
+
+            if (placedCards[cardId]) {
+                const zoneCategory = placedCards[cardId];
+                const zone = document.querySelector(`.drop-zone[data-category="${zoneCategory}"]`);
+                if(zone && card.parentElement !== zone) {
+                    card.draggable = false;
+                    card.classList.add('placed');
+                    card.style.background = categoryColors[zoneCategory];
+                    zone.appendChild(card);
+                }
+            } else {
+                // If it's missing from placedCards, ensure it's in the stock area
+                const stock = document.getElementById('stock');
+                if(card.parentElement !== stock) {
+                    card.draggable = true;
+                    card.classList.remove('placed');
+                    card.style.background = 'var(--postit-yellow)';
+                    stock.appendChild(card);
+                }
+            }
+        });
+
+        // Sync Timer
+        clearInterval(localTimerInterval);
+        if (data.startTime) {
+            if (!data.endTime) {
+                // Game is running
+                localTimerInterval = setInterval(() => {
+                    updateTimerDisplay(Date.now() - data.startTime);
+                }, 100);
+            } else {
+                // Game finished
+                updateTimerDisplay(data.endTime - data.startTime);
+                document.getElementById('finalTime').innerText = document.getElementById('timer').innerText;
+                document.getElementById('winModal').style.display = 'flex';
+            }
+        } else {
+            // Not started
+            document.getElementById('timer').innerText = "00:00.0";
+        }
+    }
+
+    function updateTimerDisplay(msDiff) {
+        const diff = new Date(msDiff);
+        let mins = diff.getUTCMinutes().toString().padStart(2, '0');
+        let secs = diff.getUTCSeconds().toString().padStart(2, '0');
+        let ms = Math.floor(diff.getUTCMilliseconds() / 100);
+        document.getElementById('timer').innerText = `${mins}:${secs}.${ms}`;
+    }
+
+    function updateOtherCursor(id, data) {
+        const container = document.getElementById('cursors-layer');
+        let cursorEl = document.getElementById('cursor-' + id);
+        
+        if (!cursorEl) {
+            cursorEl = document.createElement('div');
+            cursorEl.id = 'cursor-' + id;
+            cursorEl.className = 'multiplayer-cursor';
+            
+            cursorEl.innerHTML = `
+                <svg viewBox="0 0 16 16">
+                    <path fill="${data.color}" stroke="white" stroke-width="1.5" d="M1 1l5.5 14 2-5 5-2z"/>
+                </svg>
+                <div class="multiplayer-name" style="background-color: ${data.color}">${data.name.substring(0, 2).toUpperCase()}</div>
+            `;
+            container.appendChild(cursorEl);
+        }
+        
+        cursorEl.style.transform = `translate(${data.x}px, ${data.y}px)`;
+        cursorEl.dataset.ts = data.ts; // timestamp for cleanup
+    }
+
+    // -- Drag and Drop --
+    function handleDragStart(e) {
+        e.dataTransfer.setData('text/plain', this.id);
+        setTimeout(() => this.style.opacity = '0.5', 0);
+    }
+    function handleDragEnd(e) {
+        this.style.opacity = '1';
+        document.querySelectorAll('.drop-zone').forEach(z => z.classList.remove('drag-over'));
+    }
+    function handleDragOver(e) {
+        e.preventDefault();
+        this.classList.add('drag-over');
+    }
+    function handleDragLeave(e) {
+        this.classList.remove('drag-over');
+    }
+
+    function handleDrop(e) {
+        e.preventDefault();
+        this.classList.remove('drag-over');
+        if(!currentUser) return; // Must be authenticated
+        
+        const cardId = e.dataTransfer.getData('text/plain');
+        const card = document.getElementById(cardId);
+        if(!card) return;
+
+        const zoneCategory = this.dataset.category;
+        const cardCategory = card.dataset.category;
+
+        if (zoneCategory === cardCategory) {
+            // Write to Firestore!
+            const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
+            
+            const remaining = parseInt(document.getElementById('cards-remaining').innerText);
+            
+            let updates = {
+                [`placedCards.${cardId}`]: zoneCategory
+            };
+
+            // If it's the very first card placed
+            if (remaining === taskData.length) updates.startTime = Date.now();
+            
+            // If it's the absolute last card placed
+            if (remaining === 1) updates.endTime = Date.now();
+
+            updateDoc(stateRef, updates).catch(err => {
+                // If doc doesn't exist yet, force set it
+                setDoc(stateRef, updates, {merge: true});
+            });
+
+        } else {
+            // Incorrect
+            playWrongSound();
+            const oldTransform = card.style.transform;
+            card.style.transform = 'none';
+            card.classList.add('wrong-shake');
+            setTimeout(() => {
+                card.classList.remove('wrong-shake');
+                card.style.transform = oldTransform;
+            }, 400);
+        }
+    }
+
+    // -- Shared Commands --
+    window.resetSharedBoard = () => {
+        if(!currentUser) return;
+        const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
+        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null });
+        document.getElementById('winModal').style.display = 'none';
+    };
+
+    window.closeWinModal = () => {
+        document.getElementById('winModal').style.display = 'none';
+    };
+
+</script>
+</body>
+</html>

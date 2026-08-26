@@ -113,9 +113,9 @@
         .drop-zone.drag-over { background: #e0f7fa; }
 
         /* Specific Grid Placements & Colors */
-        .stock-area { 
-            grid-column: 1; 
-            grid-row: 1; 
+        .stock-area {
+            grid-column: 1;
+            grid-row: 1;
             position: relative;
             display: flex;
             justify-content: center;
@@ -193,7 +193,7 @@
             text-shadow: 0 1px 1px rgba(0,0,0,0.3);
             line-height: 1.1;
         }
-        
+
         .drop-zone[data-category="logistics"] .post-it.placed {
             color: #333;
             text-shadow: none;
@@ -223,7 +223,7 @@
             align-items: center;
             backdrop-filter: blur(4px);
         }
-        
+
         .modal-content {
             background: white;
             padding: 50px;
@@ -295,7 +295,7 @@
 </div>
 
 <div class="game-board" id="board">
-    
+
     <div class="stock-area" id="stock"></div>
 
     <div class="section-box ic">
@@ -350,7 +350,7 @@
         <p class="text-2xl mb-8">Final Time: <span id="finalTime" class="font-bold text-black"></span></p>
         <div class="flex gap-4">
             <button onclick="window.closeWinModal()" class="bg-gray-200 text-gray-800 px-6 py-3 rounded-lg font-bold hover:bg-gray-300 transition w-1/2 text-lg shadow">View Board</button>
-            <button onclick="window.resetSharedBoard(); window.closeWinModal();" class="bg-green-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-green-700 transition w-1/2 text-lg shadow-lg">Play Again</button>
+            <button onclick="window.resetSharedBoard(true); window.closeWinModal();" class="bg-green-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-green-700 transition w-1/2 text-lg shadow-lg">Play Again</button>
         </div>
     </div>
 </div>
@@ -360,7 +360,7 @@
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, onSnapshot, collection, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, onSnapshot, collection, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Standard Firebase Setup
     const firebaseConfig = {
@@ -373,10 +373,40 @@
       measurementId: "G-C0FJW0JVH1"
     };
     const appId = "sala-principal";
-    
+
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
+
+    // Referencias compartidas (antes se recreaban en cada funcion)
+    const stateRef   = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
+    const cursorsRef = collection(db, 'artifacts', appId, 'public', 'data', 'cursors');
+
+    // serverTimestamp() llega como Timestamp; mientras la escritura esta pendiente, como null
+    function toMs(v) {
+        if (v === null || v === undefined) return null;
+        if (typeof v === 'number') return v;
+        if (typeof v.toMillis === 'function') return v.toMillis();
+        return null;
+    }
+
+    // Los errores de Firestore ya no se tragan en silencio
+    let errorTimer = null;
+    function showError(msg) {
+        let el = document.getElementById('errorBanner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'errorBanner';
+            el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);' +
+                'background:#b3271e;color:#fff;padding:12px 20px;border-radius:6px;z-index:3000;' +
+                'font-size:0.9rem;box-shadow:0 4px 14px rgba(0,0,0,.3);max-width:90vw;text-align:center';
+            document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.style.display = 'block';
+        clearTimeout(errorTimer);
+        errorTimer = setTimeout(() => { el.style.display = 'none'; }, 6000);
+    }
 
     // Globals
     let currentUser = null;
@@ -476,6 +506,9 @@
     let localTimerInterval;
     let renderedShuffleSeed = null;
     let boardListenersAttached = false;
+    let startWriteSent = false;   // evita que cada snapshot reescriba startTime
+    let endWriteSent   = false;
+    let winShownFor    = null;    // endTime para el que ya se mostro el modal
 
     // Pseudo-random function so the initial pile looks the exact same for everyone
     function pseudoRandom(seed) {
@@ -544,13 +577,16 @@
         myName = input;
         myColor = cursorColors[Math.floor(Math.random() * cursorColors.length)];
         document.getElementById('nameModal').style.display = 'none';
-        
+
         // Start listening to the multiplayer database only after joining
         startMultiplayerSync();
     };
 
     // -- Local Board Setup --
     function setupBoardOnce(shuffleSeed = 1) {
+        // FIX: vaciar TAMBIEN las secciones. Antes solo se vaciaba el monton, asi que
+        // tras un reset las cartas viejas seguian pegadas y se duplicaban los ids.
+        document.querySelectorAll('.drop-zone').forEach(zone => { zone.innerHTML = ''; });
         const stockArea = document.getElementById('stock');
         stockArea.innerHTML = '';
 
@@ -568,7 +604,7 @@
             const rotate = pseudoRandom(shuffleSeed + visualIndex) * 30 - 15;
             const transX = pseudoRandom(shuffleSeed + visualIndex + 100) * 80 - 40;
             const transY = pseudoRandom(shuffleSeed + visualIndex + 200) * 80 - 40;
-            
+
             card.style.transform = `rotate(${rotate}deg) translate(${transX}px, ${transY}px)`;
             card.style.zIndex = visualIndex;
 
@@ -592,10 +628,10 @@
         if(!currentUser) return;
 
         // 1. Sync Game State (Cards & Timer)
-        const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
         onSnapshot(stateRef, (snapshot) => {
             if (!snapshot.exists()) {
-                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() });
+                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
+                    .catch(err => showError('No se pudo crear la partida: ' + (err.code || err.message)));
                 return;
             }
             const data = snapshot.data();
@@ -603,33 +639,49 @@
                 setDoc(stateRef, { shuffleSeed: Date.now() }, { merge: true });
             }
             syncBoardToState(data);
-        }, console.error);
+        }, err => showError('Se perdio la conexion con la partida: ' + (err.code || err.message)));
 
         // 2. Sync Cursors
-        const cursorsRef = collection(db, 'artifacts', appId, 'public', 'data', 'cursors');
         onSnapshot(cursorsRef, (snapshot) => {
+            const vivos = new Set();
             snapshot.forEach(docSnap => {
+                vivos.add('cursor-' + docSnap.id);
                 if (docSnap.id === currentUser.uid) return; // Skip own cursor
                 updateOtherCursor(docSnap.id, docSnap.data());
             });
-        }, console.error);
+            // FIX: retirar del tablero los cursores cuyo documento ya no existe
+            document.querySelectorAll('.multiplayer-cursor').forEach(el => {
+                if (!vivos.has(el.id)) el.remove();
+            });
+        }, err => console.error(err));
 
         // 3. Track Own Cursor Move
         let lastCursorUpdate = 0;
         const trackCursor = (clientX, clientY) => {
             if(!myName || !currentUser) return;
             const now = Date.now();
-            if (now - lastCursorUpdate > 50) { // Max 20fps updates
+            // FIX: 50 ms = hasta 20 escrituras/segundo por jugador; con 10 personas eso
+            // agota la cuota gratuita de Firestore en un par de minutos y a partir de ahi
+            // fallan TODAS las escrituras, incluidas las cartas.
+            if (now - lastCursorUpdate > 150) {
                 lastCursorUpdate = now;
                 setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cursors', currentUser.uid), {
                     x: clientX, y: clientY, name: myName, color: myColor, ts: now
-                });
+                }).catch(() => {});
             }
         };
 
         window.addEventListener('mousemove', e => trackCursor(e.clientX, e.clientY));
         window.addEventListener('dragover', e => trackCursor(e.clientX, e.clientY));
-        
+
+        // FIX: borrar el propio cursor al cerrar la pestana, para no dejar fantasmas
+        window.addEventListener('pagehide', () => {
+            if (currentUser) {
+                deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cursors', currentUser.uid))
+                    .catch(() => {});
+            }
+        });
+
         // Cleanup old cursors interval
         setInterval(() => {
             const now = Date.now();
@@ -644,11 +696,30 @@
         if (renderedShuffleSeed !== shuffleSeed) {
             setupBoardOnce(shuffleSeed);
             renderedShuffleSeed = shuffleSeed;
+            startWriteSent = false;
+            endWriteSent = false;
+            winShownFor = null;
         }
 
         const placedCards = data.placedCards || {};
         const placedKeys = Object.keys(placedCards);
-        
+
+        // FIX: el principio y el final se deciden AQUI, a partir del estado compartido.
+        // Antes se decidian en handleDrop leyendo el contador del DOM, que va con retraso:
+        // si dos cartas caian casi a la vez nadie veia "queda 1" y la partida no terminaba nunca.
+        if (placedKeys.length === 0) { startWriteSent = false; endWriteSent = false; }
+
+        if (placedKeys.length > 0 && !data.startTime && !startWriteSent) {
+            startWriteSent = true;
+            updateDoc(stateRef, { startTime: serverTimestamp() })
+                .catch(err => { startWriteSent = false; console.error(err); });
+        }
+        if (placedKeys.length === taskData.length && !data.endTime && !endWriteSent) {
+            endWriteSent = true;
+            updateDoc(stateRef, { endTime: serverTimestamp() })
+                .catch(err => { endWriteSent = false; console.error(err); });
+        }
+
         // Update Counter
         const remaining = taskData.length - placedKeys.length;
         document.getElementById('cards-remaining').innerText = remaining;
@@ -680,19 +751,26 @@
             }
         });
 
-        // Sync Timer
+        // Sync Timer  (FIX: startTime/endTime son ahora Timestamp del servidor,
+        // no el Date.now() del portatil de quien solto la carta)
         clearInterval(localTimerInterval);
-        if (data.startTime) {
-            if (!data.endTime) {
+        const startMs = toMs(data.startTime);
+        const endMs   = toMs(data.endTime);
+        if (startMs) {
+            if (!endMs) {
                 // Game is running
                 localTimerInterval = setInterval(() => {
-                    updateTimerDisplay(Date.now() - data.startTime);
+                    updateTimerDisplay(Math.max(0, Date.now() - startMs));
                 }, 100);
             } else {
                 // Game finished
-                updateTimerDisplay(data.endTime - data.startTime);
+                updateTimerDisplay(Math.max(0, endMs - startMs));
                 document.getElementById('finalTime').innerText = document.getElementById('timer').innerText;
-                document.getElementById('winModal').style.display = 'flex';
+                // FIX: no reabrir el modal cada vez que llega un snapshot si ya lo cerraste
+                if (winShownFor !== endMs) {
+                    winShownFor = endMs;
+                    document.getElementById('winModal').style.display = 'flex';
+                }
             }
         } else {
             // Not started
@@ -711,12 +789,12 @@
     function updateOtherCursor(id, data) {
         const container = document.getElementById('cursors-layer');
         let cursorEl = document.getElementById('cursor-' + id);
-        
+
         if (!cursorEl) {
             cursorEl = document.createElement('div');
             cursorEl.id = 'cursor-' + id;
             cursorEl.className = 'multiplayer-cursor';
-            
+
             cursorEl.innerHTML = `
                 <svg viewBox="0 0 16 16">
                     <path fill="${data.color}" stroke="white" stroke-width="1.5" d="M1 1l5.5 14 2-5 5-2z"/>
@@ -725,7 +803,7 @@
             `;
             container.appendChild(cursorEl);
         }
-        
+
         cursorEl.style.transform = `translate(${data.x}px, ${data.y}px)`;
         cursorEl.dataset.ts = data.ts; // timestamp for cleanup
     }
@@ -751,7 +829,7 @@
         e.preventDefault();
         this.classList.remove('drag-over');
         if(!currentUser) return; // Must be authenticated
-        
+
         const cardId = e.dataTransfer.getData('text/plain');
         const card = document.getElementById(cardId);
         if(!card) return;
@@ -760,25 +838,15 @@
         const cardCategory = card.dataset.category;
 
         if (zoneCategory === cardCategory) {
-            // Write to Firestore!
-            const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
-            
-            const remaining = parseInt(document.getElementById('cards-remaining').innerText);
-            
-            let updates = {
-                [`placedCards.${cardId}`]: zoneCategory
-            };
-
-            // If it's the very first card placed
-            if (remaining === taskData.length) updates.startTime = Date.now();
-            
-            // If it's the absolute last card placed
-            if (remaining === 1) updates.endTime = Date.now();
-
-            updateDoc(stateRef, updates).catch(err => {
-                // If doc doesn't exist yet, force set it
-                setDoc(stateRef, updates, {merge: true});
-            });
+            // FIX: escribir SOLO la carta. setDoc con merge fusiona mapas anidados y
+            // funciona aunque el documento no exista, asi que ya no hace falta el
+            // reintento con claves tipo "placedCards.card-12" (que Firestore guardaba
+            // como un campo literal, corrompiendo el documento).
+            setDoc(stateRef, { placedCards: { [cardId]: zoneCategory } }, { merge: true })
+                .catch(err => {
+                    console.error(err);
+                    showError('No se ha podido guardar la carta (' + (err.code || err.message) + ')');
+                });
 
         } else {
             // Incorrect
@@ -794,10 +862,15 @@
     }
 
     // -- Shared Commands --
-    window.resetSharedBoard = () => {
+    window.resetSharedBoard = (skipConfirm) => {
         if(!currentUser) return;
-        const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
-        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() });
+        // FIX: el boton reinicia la partida de TODOS, asi que ahora pregunta
+        if (!skipConfirm && !confirm('Esto reinicia el tablero para todos los jugadores. Continuar?')) return;
+        winShownFor = null;
+        startWriteSent = false;
+        endWriteSent = false;
+        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
+            .catch(err => showError('No se pudo reiniciar: ' + (err.code || err.message)));
         document.getElementById('winModal').style.display = 'none';
     };
 

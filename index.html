@@ -233,42 +233,8 @@
             max-width: 500px;
         }
 
-        /* Multiplayer Cursors */
-        #cursors-layer {
-            position: fixed;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
-            pointer-events: none;
-            z-index: 9999;
-            overflow: hidden;
-        }
-
-        .multiplayer-cursor {
-            position: absolute;
-            transition: transform 0.1s linear;
-            display: flex;
-            flex-direction: column;
-            pointer-events: none;
-        }
-
-        .multiplayer-cursor svg {
-            width: 20px;
-            height: 20px;
-            filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.3));
-        }
-
-        .multiplayer-name {
-            background: inherit;
-            color: white;
-            font-size: 10px;
-            font-weight: bold;
-            padding: 2px 6px;
-            border-radius: 4px;
-            margin-top: -2px;
-            margin-left: 10px;
-            white-space: nowrap;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-        }
+        /* Carta que otro jugador tiene cogida ahora mismo */
+        .post-it.taken { display: none !important; }
 
     </style>
 </head>
@@ -355,12 +321,10 @@
     </div>
 </div>
 
-<div id="cursors-layer"></div>
-
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, onSnapshot, collection, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, onSnapshot, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     // Standard Firebase Setup
     const firebaseConfig = {
@@ -379,8 +343,7 @@
     const db = getFirestore(app);
 
     // Referencias compartidas (antes se recreaban en cada funcion)
-    const stateRef   = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
-    const cursorsRef = collection(db, 'artifacts', appId, 'public', 'data', 'cursors');
+    const stateRef = doc(db, 'artifacts', appId, 'public', 'data', 'gameState', 'main');
 
     // serverTimestamp() llega como Timestamp; mientras la escritura esta pendiente, como null
     function toMs(v) {
@@ -509,6 +472,9 @@
     let startWriteSent = false;   // evita que cada snapshot reescriba startTime
     let endWriteSent   = false;
     let winShownFor    = null;    // endTime para el que ya se mostro el modal
+    let draggingCardId = null;    // carta que YO estoy arrastrando ahora
+    let dropSucceeded  = false;   // el ultimo arrastre acabo colocando la carta
+    let claimTimer     = null;    // red de seguridad para soltar una reserva colgada
 
     // Pseudo-random function so the initial pile looks the exact same for everyone
     function pseudoRandom(seed) {
@@ -630,7 +596,7 @@
         // 1. Sync Game State (Cards & Timer)
         onSnapshot(stateRef, (snapshot) => {
             if (!snapshot.exists()) {
-                setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
+                setDoc(stateRef, { placedCards: {}, claims: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
                     .catch(err => showError('No se pudo crear la partida: ' + (err.code || err.message)));
                 return;
             }
@@ -641,54 +607,30 @@
             syncBoardToState(data);
         }, err => showError('Se perdio la conexion con la partida: ' + (err.code || err.message)));
 
-        // 2. Sync Cursors
-        onSnapshot(cursorsRef, (snapshot) => {
-            const vivos = new Set();
-            snapshot.forEach(docSnap => {
-                vivos.add('cursor-' + docSnap.id);
-                if (docSnap.id === currentUser.uid) return; // Skip own cursor
-                updateOtherCursor(docSnap.id, docSnap.data());
-            });
-            // FIX: retirar del tablero los cursores cuyo documento ya no existe
-            document.querySelectorAll('.multiplayer-cursor').forEach(el => {
-                if (!vivos.has(el.id)) el.remove();
-            });
-        }, err => console.error(err));
+        // Los cursores compartidos se han retirado: escribian hasta 20 documentos por
+        // segundo y jugador y agotaban la cuota gratuita de Firestore en minutos.
 
-        // 3. Track Own Cursor Move
-        let lastCursorUpdate = 0;
-        const trackCursor = (clientX, clientY) => {
-            if(!myName || !currentUser) return;
-            const now = Date.now();
-            // FIX: 50 ms = hasta 20 escrituras/segundo por jugador; con 10 personas eso
-            // agota la cuota gratuita de Firestore en un par de minutos y a partir de ahi
-            // fallan TODAS las escrituras, incluidas las cartas.
-            if (now - lastCursorUpdate > 150) {
-                lastCursorUpdate = now;
-                setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cursors', currentUser.uid), {
-                    x: clientX, y: clientY, name: myName, color: myColor, ts: now
-                }).catch(() => {});
-            }
-        };
-
-        window.addEventListener('mousemove', e => trackCursor(e.clientX, e.clientY));
-        window.addEventListener('dragover', e => trackCursor(e.clientX, e.clientY));
-
-        // FIX: borrar el propio cursor al cerrar la pestana, para no dejar fantasmas
+        // Si cierras la pestana en mitad de un arrastre, la carta vuelve al monton
         window.addEventListener('pagehide', () => {
-            if (currentUser) {
-                deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'cursors', currentUser.uid))
-                    .catch(() => {});
-            }
+            if (draggingCardId) releaseCard(draggingCardId);
         });
+    }
 
-        // Cleanup old cursors interval
-        setInterval(() => {
-            const now = Date.now();
-            document.querySelectorAll('.multiplayer-cursor').forEach(el => {
-                if(now - parseInt(el.dataset.ts) > 5000) el.remove();
-            });
-        }, 2000);
+    // -- Reservar / soltar una carta mientras se arrastra --
+    function claimCard(cardId) {
+        if (!currentUser) return;
+        clearTimeout(claimTimer);
+        // red de seguridad: si el arrastre se queda a medias, la carta vuelve sola
+        claimTimer = setTimeout(() => releaseCard(cardId), 45000);
+        setDoc(stateRef, { claims: { [cardId]: { by: currentUser.uid, name: myName, at: Date.now() } } }, { merge: true })
+            .catch(err => console.error(err));
+    }
+
+    function releaseCard(cardId) {
+        if (!currentUser) return;
+        clearTimeout(claimTimer);
+        setDoc(stateRef, { claims: { [cardId]: null } }, { merge: true })
+            .catch(err => console.error(err));
     }
 
     function syncBoardToState(data) {
@@ -703,6 +645,7 @@
 
         const placedCards = data.placedCards || {};
         const placedKeys = Object.keys(placedCards);
+        const claims = data.claims || {};   // cartas que alguien tiene cogidas ahora
 
         // FIX: el principio y el final se deciden AQUI, a partir del estado compartido.
         // Antes se decidian en handleDrop leyendo el contador del DOM, que va con retraso:
@@ -739,6 +682,7 @@
                     card.style.background = categoryColors[zoneCategory];
                     zone.appendChild(card);
                 }
+                card.classList.remove('taken');
             } else {
                 // If it's missing from placedCards, ensure it's in the stock area
                 const stock = document.getElementById('stock');
@@ -748,6 +692,14 @@
                     card.style.background = 'var(--postit-yellow)';
                     stock.appendChild(card);
                 }
+                // NUEVO: si otro jugador la tiene cogida, desaparece del monton
+                // y queda a la vista la siguiente carta.
+                // Una reserva de mas de 2 minutos se ignora: si a alguien se le cierra
+                // el navegador de golpe, la carta no se queda escondida para siempre.
+                const claim = claims[cardId];
+                const viva = !!(claim && claim.at && (Date.now() - claim.at) < 120000);
+                const laTieneOtro = viva && claim.by !== currentUser.uid;
+                card.classList.toggle('taken', laTieneOtro && cardId !== draggingCardId);
             }
         });
 
@@ -786,36 +738,22 @@
         document.getElementById('timer').innerText = `${mins}:${secs}.${ms}`;
     }
 
-    function updateOtherCursor(id, data) {
-        const container = document.getElementById('cursors-layer');
-        let cursorEl = document.getElementById('cursor-' + id);
-
-        if (!cursorEl) {
-            cursorEl = document.createElement('div');
-            cursorEl.id = 'cursor-' + id;
-            cursorEl.className = 'multiplayer-cursor';
-
-            cursorEl.innerHTML = `
-                <svg viewBox="0 0 16 16">
-                    <path fill="${data.color}" stroke="white" stroke-width="1.5" d="M1 1l5.5 14 2-5 5-2z"/>
-                </svg>
-                <div class="multiplayer-name" style="background-color: ${data.color}">${data.name.substring(0, 2).toUpperCase()}</div>
-            `;
-            container.appendChild(cursorEl);
-        }
-
-        cursorEl.style.transform = `translate(${data.x}px, ${data.y}px)`;
-        cursorEl.dataset.ts = data.ts; // timestamp for cleanup
-    }
-
     // -- Drag and Drop --
     function handleDragStart(e) {
         e.dataTransfer.setData('text/plain', this.id);
         setTimeout(() => this.style.opacity = '0.5', 0);
+        // NUEVO: avisar a los demas de que esta carta esta cogida
+        draggingCardId = this.id;
+        dropSucceeded = false;
+        claimCard(this.id);
     }
     function handleDragEnd(e) {
         this.style.opacity = '1';
         document.querySelectorAll('.drop-zone').forEach(z => z.classList.remove('drag-over'));
+        draggingCardId = null;
+        // si no llego a colocarse (fallo o se solto en el aire), vuelve al monton
+        if (!dropSucceeded) releaseCard(this.id);
+        dropSucceeded = false;
     }
     function handleDragOver(e) {
         e.preventDefault();
@@ -842,7 +780,12 @@
             // funciona aunque el documento no exista, asi que ya no hace falta el
             // reintento con claves tipo "placedCards.card-12" (que Firestore guardaba
             // como un campo literal, corrompiendo el documento).
-            setDoc(stateRef, { placedCards: { [cardId]: zoneCategory } }, { merge: true })
+            dropSucceeded = true;
+            clearTimeout(claimTimer);
+            setDoc(stateRef, {
+                placedCards: { [cardId]: zoneCategory },
+                claims:      { [cardId]: null }
+            }, { merge: true })
                 .catch(err => {
                     console.error(err);
                     showError('No se ha podido guardar la carta (' + (err.code || err.message) + ')');
@@ -869,7 +812,7 @@
         winShownFor = null;
         startWriteSent = false;
         endWriteSent = false;
-        setDoc(stateRef, { placedCards: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
+        setDoc(stateRef, { placedCards: {}, claims: {}, startTime: null, endTime: null, shuffleSeed: Date.now() })
             .catch(err => showError('No se pudo reiniciar: ' + (err.code || err.message)));
         document.getElementById('winModal').style.display = 'none';
     };

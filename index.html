@@ -22,6 +22,8 @@
             --bg-color: #f0f0f0;
         }
 
+        html { height: 100%; }
+
         body {
             background-color: var(--bg-color);
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -30,10 +32,16 @@
             overflow-x: hidden;
             user-select: none;
             cursor: default;
+            /* El tablero ocupa lo que sobra de la pantalla, sea cual sea la altura
+               de la barra superior. Antes estaba fijado a mano en 100vh - 65px. */
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
         }
 
         /* Top Status Bar */
         .stats-bar {
+            flex: none;
             background: #fff;
             border-bottom: 2px solid #ddd;
             padding: 10px 20px;
@@ -44,6 +52,22 @@
             position: sticky;
             top: 0;
             z-index: 1000;
+        }
+
+        .timer-block {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .signature {
+            font-size: 0.63rem;
+            font-weight: 600;
+            letter-spacing: 0.24em;
+            text-transform: uppercase;
+            color: #90a4ae;
+            user-select: none;
         }
 
         #timer {
@@ -68,7 +92,9 @@
             max-width: 1400px;
             margin: 0 auto;
             position: relative;
-            height: calc(100vh - 65px);
+            flex: 1 1 auto;
+            min-height: 0;
+            width: 100%;
         }
 
         /* Section Container */
@@ -256,7 +282,10 @@
             Cards Left: <span id="cards-remaining" class="font-bold text-lg">0</span>
         </div>
     </div>
-    <div id="timer">00:00.0</div>
+    <div class="timer-block">
+        <div id="timer">00:00.0</div>
+        <div class="signature">REMO PANAM</div>
+    </div>
     <button onclick="window.resetSharedBoard()" class="bg-gray-800 text-white px-5 py-2 rounded-lg hover:bg-gray-700 transition shadow">Reset Board for Everyone</button>
 </div>
 
